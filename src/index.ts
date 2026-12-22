@@ -173,7 +173,7 @@ export type OpenAPIParameter<D, X extends OpenAPIExtension> = {
   allowEmptyValue?: boolean;
 } & (
   | {
-      in: 'path' | 'query' | 'querystring' | 'header' | 'cookie';
+      in: 'query' | 'querystring' | 'header' | 'cookie';
       required?: boolean;
     }
   | {
@@ -388,7 +388,7 @@ export interface OpenAPI<
   components?: OpenAPIComponents<D, X>;
   security?: OpenAPISecurityRequirement[];
   tags?: OpenAPITag<X>[];
-  externalDocs?: OpenAPIComponents<D, X>;
+  externalDocs?: OpenAPIExternalDocumentation<X>;
 }
 
 export async function ensureResolvedObject<
@@ -416,7 +416,15 @@ export async function ensureResolvedObject<
   root: T,
   object: U,
 ): Promise<
-  T extends OpenAPI<infer D, infer X> ? OpenAPIReferenceable<D, X> : never
+  Result<
+    T extends OpenAPI<infer D, infer X> ? OpenAPIReferenceable<D, X> : never,
+    | YError<'E_BAD_REF_URI'>
+    | YError<'E_JSON_POINTER_QUERY_FAILURE'>
+    | YError<'E_JSON_POINTER_INVALID'>
+    | YError<'E_JSON_POINTER_BAD_TOKEN'>
+    | YError<'E_UNSUPPORTED_EXTERNAL_REF'>
+    | YError<'E_UNSUPPORTED_FRAGMENT'>
+  >
 >;
 export async function ensureResolvedObject<
   T extends ExpressiveJSONSchema,
@@ -468,9 +476,11 @@ export async function ensureResolvedObject<T extends object, U extends object>(
     | YError<'E_JSON_POINTER_BAD_TOKEN'>
     | YError<'E_UNSUPPORTED_EXTERNAL_REF'>
     | YError<'E_UNSUPPORTED_FRAGMENT'>
+    | YError<'E_CIRCULAR_REF'>
   >
 > {
   const baseURI = 'virtual://main';
+  const visitedRefs: string[] = [];
   let resolvedObject = node as JsonValue;
 
   while (
@@ -479,6 +489,12 @@ export async function ensureResolvedObject<T extends object, U extends object>(
     '$ref' in resolvedObject &&
     typeof resolvedObject.$ref === 'string'
   ) {
+    if (visitedRefs.includes(resolvedObject.$ref)) {
+      return fail('E_CIRCULAR_REF', [resolvedObject.$ref, visitedRefs]);
+    }
+
+    visitedRefs.push(resolvedObject.$ref);
+
     const parseResult = parseReference(resolvedObject.$ref, baseURI);
 
     if (!parseResult.ok) {
@@ -880,7 +896,9 @@ export function collectOperationSchemas<T extends JSONSchema>(
     schema: T;
     location: SchemaLocation;
   }[],
-  YError<'E_OPEN_API_BAD_PATH'>
+  | YError<'E_OPEN_API_BAD_PATH'>
+  | YError<'E_OPEN_API_BAD_METHOD'>
+  | YError<'E_OPEN_API_NO_OPERATION_ID'>
 > {
   const parametersSchemasResult = collectParametersSchemas(
     location,
@@ -910,10 +928,19 @@ export function collectOperationSchemas<T extends JSONSchema>(
     return responsesSchemasResult;
   }
 
+  const callbacksSchemasResult = operation.callbacks
+    ? collectOperationCallbacksSchemas(location, operation.callbacks)
+    : ok([]);
+
+  if (!callbacksSchemasResult.ok) {
+    return callbacksSchemasResult;
+  }
+
   return ok([
     ...parametersSchemasResult.value,
     ...requestBodiesSchemasResult.value,
     ...responsesSchemasResult.value,
+    ...callbacksSchemasResult.value,
   ]);
 }
 
