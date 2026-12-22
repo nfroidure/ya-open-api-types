@@ -21,7 +21,7 @@
     }
   },
   "name": "ya-open-api-types",
-  "version": "2.2.0",
+  "version": "3.0.0",
   "description": "TypeScript types for OpenAPI 3.2",
   "scripts": {
     "build": "rimraf 'dist' && tsc --outDir dist",

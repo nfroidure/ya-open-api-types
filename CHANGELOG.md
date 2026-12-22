@@ -1,3 +1,9 @@
+## [3.0.0](https://github.com/nfroidure/ya-open-api-types/compare/v2.2.0...v3.0.0) (2026-12-22)
+
+### Bug Fixes
+
+* fix some mistakes ([be92248](https://github.com/nfroidure/ya-open-api-types/commit/be92248548c962f1f3ee2c5015026637603f6644))
+
 # [2.2.0](https://github.com/nfroidure/ya-open-api-types/compare/v2.1.3...v2.2.0) (2026-04-16)
 
 
