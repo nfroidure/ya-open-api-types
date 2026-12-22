@@ -1,4 +1,4 @@
-import { type JsonObject, type JsonValue } from 'type-fest';
+import { type JsonValue } from 'type-fest';
 import {
   type ExpressiveJSONSchema,
   type JSONSchema,
@@ -12,6 +12,10 @@ import {
   type OpenAPIMethod,
   isValidOpenAPIMethod,
 } from './lib.js';
+import { cleanup, fragmentIsPointer, parseReference } from 'ya-json-schema-lib';
+import { fail, ok, type Result, unwrap } from 'zresult';
+import { equal } from 'fast-uri';
+import { get } from 'ya-json-pointer';
 
 export {
   PATH_SEPARATOR,
@@ -21,6 +25,17 @@ export {
   type OpenAPIMethod,
   isValidOpenAPIMethod,
 };
+
+declare module 'yerror' {
+  interface YErrorRegistry {
+    /** Thrown when an Open API path is invalid  */
+    E_OPEN_API_BAD_PATH: [path: string];
+    /** Thrown when an Open API method is invalid  */
+    E_OPEN_API_BAD_METHOD: [path: string, method: string];
+    /** Thrown when an Open API operation ahs no id  */
+    E_OPEN_API_NO_OPERATION_ID: [path: string, method: string];
+  }
+}
 
 /**
  * Default generic types matching specification extensions
@@ -299,8 +314,7 @@ export type OpenAPIPathItem<D, X extends OpenAPIExtension> = {
   additionalOperations?: Record<string, OpenAPIOperation<D, X>>;
   servers?: OpenAPIServer<X>[];
   parameters?: (
-    | OpenAPIParameter<D, X>
-    | OpenAPIReference<OpenAPIParameter<D, X>>
+    OpenAPIParameter<D, X> | OpenAPIReference<OpenAPIParameter<D, X>>
   )[];
 } & Partial<Record<OpenAPIMethod, OpenAPIOperation<D, X>>> &
   X;
@@ -311,12 +325,10 @@ export type OpenAPIOperation<D, X extends OpenAPIExtension> = {
   externalDocs?: OpenAPIExternalDocumentation<X>;
   operationId?: string;
   parameters?: (
-    | OpenAPIParameter<D, X>
-    | OpenAPIReference<OpenAPIParameter<D, X>>
+    OpenAPIParameter<D, X> | OpenAPIReference<OpenAPIParameter<D, X>>
   )[];
   requestBody?:
-    | OpenAPIRequestBody<D, X>
-    | OpenAPIReference<OpenAPIRequestBody<D, X>>;
+    OpenAPIRequestBody<D, X> | OpenAPIReference<OpenAPIRequestBody<D, X>>;
   responses?: OpenAPIResponses<D, X>;
   callbacks?: Record<
     string,
@@ -379,72 +391,24 @@ export interface OpenAPI<
   externalDocs?: OpenAPIComponents<D, X>;
 }
 
-export function relativeReferenceToNamespace(ref: string): string[] {
-  if (!ref.startsWith('#/')) {
-    throw new YError('E_UNSUPPORTED_REF', [ref]);
-  }
-
-  const namespace = ref.replace(/^#\//, '').split('/');
-
-  if (namespace.some((name) => name === '')) {
-    throw new YError('E_BAD_REF', [ref, namespace]);
-  }
-
-  return namespace;
-}
-
-export async function resolveNamespace<T extends OpenAPI>(
-  root: T,
-  namespace: string[],
-): Promise<
-  T extends OpenAPI<infer D, infer X>
-    ? OpenAPIReferenceable<D, X> | OpenAPIReference<OpenAPIReferenceable<D, X>>
-    : never
->;
-export async function resolveNamespace<T extends ExpressiveJSONSchema>(
-  root: T,
-  namespace: string[],
-): Promise<ExpressiveJSONSchema>;
-export async function resolveNamespace<T extends JSONSchema>(
-  root: T,
-  namespace: string[],
-): Promise<JSONSchema>;
-export async function resolveNamespace<T extends object>(
-  root: T,
-  namespace: string[],
-): Promise<unknown>;
-export async function resolveNamespace<T extends object>(
-  root: T,
-  namespace: string[],
-): Promise<unknown> {
-  let resolved = root;
-
-  for (const name of namespace) {
-    if (typeof resolved !== 'object' || !resolved) {
-      throw new YError('E_BAD_RESOLVE_BASE', [namespace, name]);
-    }
-    if (!(name in resolved)) {
-      throw new YError('E_BAD_RESOLVE_PROP', [namespace, name]);
-    }
-
-    resolved = (resolved as Record<string, T>)[name];
-  }
-
-  if (typeof resolved === 'undefined' || resolved === null) {
-    throw new YError('E_BAD_RESOLVE_LEAF', [namespace]);
-  }
-
-  return resolved as T extends OpenAPI<infer D, infer X>
-    ? OpenAPIReferenceable<D, X>
-    : T;
-}
-
 export async function ensureResolvedObject<
   T extends OpenAPI<unknown, OpenAPIExtension>,
   U extends
-    | OpenAPIReference<unknown>
-    | OpenAPIReferenceable<unknown, OpenAPIExtension>,
->(root: T, object: U): Promise<U extends OpenAPIReference<infer R> ? R : U>;
+    OpenAPIReference<unknown> | OpenAPIReferenceable<unknown, OpenAPIExtension>,
+>(
+  root: T,
+  object: U,
+): Promise<
+  Result<
+    U extends OpenAPIReference<infer R> ? R : U,
+    | YError<'E_BAD_REF_URI'>
+    | YError<'E_JSON_POINTER_QUERY_FAILURE'>
+    | YError<'E_JSON_POINTER_INVALID'>
+    | YError<'E_JSON_POINTER_BAD_TOKEN'>
+    | YError<'E_UNSUPPORTED_EXTERNAL_REF'>
+    | YError<'E_UNSUPPORTED_FRAGMENT'>
+  >
+>;
 export async function ensureResolvedObject<
   T extends OpenAPI<unknown, OpenAPIExtension>,
   U,
@@ -457,33 +421,90 @@ export async function ensureResolvedObject<
 export async function ensureResolvedObject<
   T extends ExpressiveJSONSchema,
   U extends ExpressiveJSONSchema,
->(root: T, object: U): Promise<ExpressiveJSONSchema>;
+>(
+  root: T,
+  object: U,
+): Promise<
+  Result<
+    ExpressiveJSONSchema,
+    | YError<'E_BAD_REF_URI'>
+    | YError<'E_JSON_POINTER_QUERY_FAILURE'>
+    | YError<'E_JSON_POINTER_INVALID'>
+    | YError<'E_JSON_POINTER_BAD_TOKEN'>
+    | YError<'E_UNSUPPORTED_EXTERNAL_REF'>
+    | YError<'E_UNSUPPORTED_FRAGMENT'>
+  >
+>;
 export async function ensureResolvedObject<
   T extends JSONSchema,
   U extends JSONSchema,
->(root: T, object: U): Promise<JSONSchema>;
+>(
+  root: T,
+  object: U,
+): Promise<
+  Result<
+    JSONSchema,
+    | YError<'E_BAD_REF_URI'>
+    | YError<'E_JSON_POINTER_QUERY_FAILURE'>
+    | YError<'E_JSON_POINTER_INVALID'>
+    | YError<'E_JSON_POINTER_BAD_TOKEN'>
+    | YError<'E_UNSUPPORTED_EXTERNAL_REF'>
+    | YError<'E_UNSUPPORTED_FRAGMENT'>
+  >
+>;
 export async function ensureResolvedObject<T extends object, U extends object>(
   root: T,
   object: U,
 ): Promise<unknown>;
 export async function ensureResolvedObject<T extends object, U extends object>(
   root: T,
-  object: U,
-): Promise<unknown> {
-  let resolvedObject = object;
+  node: U,
+): Promise<
+  Result<
+    unknown,
+    | YError<'E_BAD_REF_URI'>
+    | YError<'E_JSON_POINTER_QUERY_FAILURE'>
+    | YError<'E_JSON_POINTER_INVALID'>
+    | YError<'E_JSON_POINTER_BAD_TOKEN'>
+    | YError<'E_UNSUPPORTED_EXTERNAL_REF'>
+    | YError<'E_UNSUPPORTED_FRAGMENT'>
+  >
+> {
+  const baseURI = 'virtual://main';
+  let resolvedObject = node as JsonValue;
 
   while (
     typeof resolvedObject === 'object' &&
-    resolvedObject &&
-    '$ref' in resolvedObject
+    resolvedObject !== null &&
+    '$ref' in resolvedObject &&
+    typeof resolvedObject.$ref === 'string'
   ) {
-    resolvedObject = (await resolveNamespace(
-      root,
-      relativeReferenceToNamespace(resolvedObject.$ref as string),
-    )) as unknown as U;
+    const parseResult = parseReference(resolvedObject.$ref, baseURI);
+
+    if (!parseResult.ok) {
+      return parseResult;
+    }
+
+    if (!equal(parseResult.value.uri, baseURI)) {
+      return fail('E_UNSUPPORTED_EXTERNAL_REF', [resolvedObject.$ref]);
+    }
+
+    const fragment = parseResult.value.fragment;
+
+    if (!fragmentIsPointer(fragment)) {
+      return fail('E_UNSUPPORTED_FRAGMENT', [resolvedObject.$ref]);
+    }
+
+    const lookupResult = get(root as JsonValue, fragment);
+
+    if (!lookupResult.ok) {
+      return lookupResult;
+    }
+
+    resolvedObject = lookupResult.value;
   }
 
-  return resolvedObject;
+  return ok(resolvedObject as unknown as T);
 }
 
 export function pathItemToOperationMap<
@@ -531,113 +552,19 @@ export const COMPONENTS_TYPES: ComponentType[] = [
 ];
 
 export async function cleanupOpenAPI<T extends OpenAPI>(api: T): Promise<T> {
-  const usedReferences = [
-    ...new Set([
-      ...(await collectUsedReferences(
-        api as unknown as JsonObject,
-        (api.paths || {}) as JsonValue,
-      )),
-      ...(await collectUsedReferences(
-        api as unknown as JsonObject,
-        (api.webhooks || {}) as JsonValue,
-      )),
-    ]),
-  ];
-
-  return {
-    ...api,
-    components: {
-      ...(Object.keys(api?.components || {}) as ComponentType[]).reduce(
-        (cleanedComponents, componentType) => ({
-          ...cleanedComponents,
-          [componentType]: COMPONENTS_TYPES.includes(componentType)
-            ? Object.keys(api?.components?.[componentType] || {})
-                .filter((key) =>
-                  usedReferences.includes(
-                    `#/components/${componentType}/${key}`,
-                  ),
-                )
-                .reduce(
-                  (cleanedComponents, key) => ({
-                    ...cleanedComponents,
-                    [key]: (
-                      api.components?.[componentType] as Record<string, string>
-                    )?.[key],
-                  }),
-                  {},
-                )
-            : api.components?.[componentType],
-        }),
-        {},
-      ),
-    },
-  };
-}
-
-/** Collect all really used references in a JSON
- * using references */
-export async function collectUsedReferences(
-  rootNode: JsonObject,
-  node: JsonValue,
-  usedReferences: string[] = [],
-) {
-  if (
-    typeof node === 'boolean' ||
-    typeof node === 'string' ||
-    typeof node === 'number'
-  ) {
-    return usedReferences;
-  }
-
-  if (node instanceof Array) {
-    for (const item of node) {
-      usedReferences = await collectUsedReferences(
-        rootNode,
-        item,
-        usedReferences,
-      );
-    }
-    return usedReferences;
-  }
-
-  if (typeof node === 'object') {
-    if (node === null) {
-      return usedReferences;
-    }
-    const keys = Object.keys(node);
-
-    if (
-      '$ref' in node &&
-      typeof node.$ref === 'string' &&
-      !usedReferences.includes(node.$ref)
-    ) {
-      const referencedObject = (await resolveNamespace(
-        rootNode,
-        relativeReferenceToNamespace(node.$ref),
-      )) as JsonValue;
-
-      usedReferences.push(node.$ref);
-      usedReferences = await collectUsedReferences(
-        rootNode,
-        referencedObject,
-        usedReferences,
-      );
-    }
-
-    for (const key of keys) {
-      if (key === '$ref') {
-        continue;
-      }
-      usedReferences = await collectUsedReferences(
-        rootNode,
-        node[key] || null,
-        usedReferences,
-      );
-    }
-    return usedReferences;
-  }
-
-  return usedReferences;
+  return unwrap(
+    await cleanup(
+      { baseURI: 'virtual:main' },
+      COMPONENTS_TYPES.map((type) => `/components/${type}` as const),
+      api as unknown as JsonValue,
+      [
+        {
+          $ref: '#/paths',
+        },
+        { $ref: '#/webhooks' },
+      ],
+    ),
+  ) as unknown as T;
 }
 
 export type SchemaPathItemLocation =
@@ -715,44 +642,76 @@ export type SchemaLocation =
  */
 export function collectAPISchemas<T extends JSONSchema>(
   API: OpenAPI<T>,
-): {
-  schema: T;
-  location: SchemaLocation;
-}[] {
-  return [
-    ...(API?.components?.schemas
-      ? Object.keys(API.components.schemas).map((schemaName) => ({
-          schema: API.components?.schemas?.[schemaName] as T,
-          location: {
-            components: 'schemas',
-            schemaName,
-          } as SchemaLocation,
-        }))
-      : []),
-    ...collectHeadersSchemas(
-      { components: 'headers' },
-      API?.components?.headers,
-    ),
-    ...collectParametersSchemas(
-      { components: 'parameters' },
-      Object.values(API?.components?.parameters || {}),
-    ),
-    ...collectRequestBodiesSchemas(
-      { components: 'requestBodies' },
-      API?.components?.requestBodies,
-    ),
-    ...collectResponsesSchemas(
-      { components: 'responses' },
-      API?.components?.responses,
-    ),
-    ...collectPathsSchemas(API?.paths || {}),
-    ...collectWebHooksSchemas(API?.webhooks || {}),
-  ];
+): Result<
+  {
+    schema: T;
+    location: SchemaLocation;
+  }[],
+  | YError<'E_OPEN_API_BAD_PATH'>
+  | YError<'E_OPEN_API_BAD_METHOD'>
+  | YError<'E_OPEN_API_NO_OPERATION_ID'>
+> {
+  const headersResult = collectHeadersSchemas(
+    { components: 'headers' },
+    API?.components?.headers,
+  );
+  const parametersResult = collectParametersSchemas(
+    { components: 'parameters' },
+    Object.values(API?.components?.parameters || {}),
+  );
+  const requestBodiesResult = collectRequestBodiesSchemas(
+    { components: 'requestBodies' },
+    API?.components?.requestBodies,
+  );
+  const responsesResult = collectResponsesSchemas(
+    { components: 'responses' },
+    API?.components?.responses,
+  );
+  const pathsResult = collectPathsSchemas(API?.paths || {});
+  const webhooksResult = collectWebHooksSchemas(API?.webhooks || {});
+
+  return !headersResult.ok
+    ? headersResult
+    : !parametersResult.ok
+      ? parametersResult
+      : !requestBodiesResult.ok
+        ? requestBodiesResult
+        : !responsesResult.ok
+          ? responsesResult
+          : !pathsResult.ok
+            ? pathsResult
+            : !webhooksResult.ok
+              ? webhooksResult
+              : ok([
+                  ...(API?.components?.schemas
+                    ? Object.keys(API.components.schemas).map((schemaName) => ({
+                        schema: API.components?.schemas?.[schemaName] as T,
+                        location: {
+                          components: 'schemas',
+                          schemaName,
+                        } as SchemaLocation,
+                      }))
+                    : []),
+                  ...headersResult.value,
+                  ...parametersResult.value,
+                  ...requestBodiesResult.value,
+                  ...responsesResult.value,
+                  ...pathsResult.value,
+                  ...webhooksResult.value,
+                ]);
 }
 
 export function collectPathsSchemas<T extends JSONSchema>(
   paths: NonNullable<OpenAPI<T>['paths']>,
-) {
+): Result<
+  {
+    schema: T;
+    location: SchemaLocation;
+  }[],
+  | YError<'E_OPEN_API_BAD_PATH'>
+  | YError<'E_OPEN_API_BAD_METHOD'>
+  | YError<'E_OPEN_API_NO_OPERATION_ID'>
+> {
   const schemas: {
     schema: T;
     location: SchemaLocation;
@@ -760,66 +719,94 @@ export function collectPathsSchemas<T extends JSONSchema>(
 
   for (const path in paths) {
     if (!isValidOpenAPIPath(path)) {
-      throw new YError('E_BAD_PATH', [path]);
+      return fail('E_OPEN_API_BAD_PATH', [path]);
     }
 
-    schemas.push(
-      ...collectParametersSchemas(
-        {
-          path,
-        },
-        paths[path].parameters,
-      ),
+    const parametersResult = collectParametersSchemas(
+      {
+        path,
+      },
+      paths[path].parameters,
     );
 
-    schemas.push(
-      ...collectPathItemSchemas(
-        {
-          path,
-        },
-        paths[path],
-      ),
+    if (!parametersResult.ok) {
+      return parametersResult;
+    }
+    schemas.push(...parametersResult.value);
+    const pathItemResult = collectPathItemSchemas(
+      {
+        path,
+      },
+      paths[path],
     );
+
+    if (!pathItemResult.ok) {
+      return pathItemResult;
+    }
+    schemas.push(...pathItemResult.value);
   }
 
-  return schemas;
+  return ok(schemas);
 }
 
 export function collectWebHooksSchemas<T extends JSONSchema>(
   webhooks: NonNullable<OpenAPI<T>['webhooks']>,
-) {
+): Result<
+  {
+    schema: T;
+    location: SchemaLocation;
+  }[],
+  | YError<'E_OPEN_API_BAD_PATH'>
+  | YError<'E_OPEN_API_BAD_METHOD'>
+  | YError<'E_OPEN_API_NO_OPERATION_ID'>
+> {
   const schemas: {
     schema: T;
     location: SchemaLocation;
   }[] = [];
 
   for (const webhookName in webhooks) {
-    schemas.push(
-      ...collectParametersSchemas(
-        {
-          webhookName,
-        },
-        webhooks[webhookName].parameters,
-      ),
+    const parametersResult = collectParametersSchemas(
+      {
+        webhookName,
+      },
+      webhooks[webhookName].parameters,
     );
 
-    schemas.push(
-      ...collectPathItemSchemas(
-        {
-          webhookName,
-        },
-        webhooks[webhookName],
-      ),
+    if (!parametersResult.ok) {
+      return parametersResult;
+    }
+
+    schemas.push(...parametersResult.value);
+
+    const pathItemResult = collectPathItemSchemas(
+      {
+        webhookName,
+      },
+      webhooks[webhookName],
     );
+
+    if (!pathItemResult.ok) {
+      return pathItemResult;
+    }
+    schemas.push(...pathItemResult.value);
   }
 
-  return schemas;
+  return ok(schemas);
 }
 
 export function collectPathItemSchemas<T extends JSONSchema>(
   location: SchemaPathItemLocation,
   pathItem: NonNullable<NonNullable<OpenAPI<T>['paths']>[OpenAPIPath]>,
-) {
+): Result<
+  {
+    schema: T;
+    location: SchemaLocation;
+  }[],
+  | YError<'E_OPEN_API_BAD_PATH'>
+  | YError<'E_OPEN_API_BAD_METHOD'>
+  | YError<'E_OPEN_API_NO_OPERATION_ID'>
+> {
   const schemas: {
     schema: T;
     location: SchemaLocation;
@@ -827,7 +814,7 @@ export function collectPathItemSchemas<T extends JSONSchema>(
 
   for (const method in pathItemToOperationMap(pathItem)) {
     if (!isValidOpenAPIMethod(method)) {
-      throw new YError('E_BAD_METHOD', [
+      return fail('E_OPEN_API_BAD_METHOD', [
         'path' in location ? location.path : location.webhookName,
         method,
       ]);
@@ -837,15 +824,22 @@ export function collectPathItemSchemas<T extends JSONSchema>(
     const operationId = operation?.operationId;
 
     if (!operationId) {
-      throw new YError('E_NO_OPERATION_ID', [
+      return fail('E_OPEN_API_NO_OPERATION_ID', [
         'path' in location ? location.path : location.webhookName,
         method,
       ]);
     }
 
-    schemas.push(
-      ...collectOperationSchemas<T>({ ...location, method }, operation),
+    const result = collectOperationSchemas<T>(
+      { ...location, method },
+      operation,
     );
+
+    if (!result.ok) {
+      return result;
+    }
+
+    schemas.push(...result.value);
   }
 
   if (pathItem.additionalOperations) {
@@ -854,19 +848,26 @@ export function collectPathItemSchemas<T extends JSONSchema>(
       const operationId = operation?.operationId;
 
       if (!operationId) {
-        throw new YError('E_NO_OPERATION_ID', [
+        return fail('E_OPEN_API_NO_OPERATION_ID', [
           'path' in location ? location.path : location.webhookName,
           customMethod,
         ]);
       }
 
-      schemas.push(
-        ...collectOperationSchemas<T>({ ...location, customMethod }, operation),
+      const result = collectOperationSchemas<T>(
+        { ...location, customMethod },
+        operation,
       );
+
+      if (!result.ok) {
+        return result;
+      }
+
+      schemas.push(...result.value);
     }
   }
 
-  return schemas;
+  return ok(schemas);
 }
 
 export function collectOperationSchemas<T extends JSONSchema>(
@@ -874,19 +875,46 @@ export function collectOperationSchemas<T extends JSONSchema>(
   operation: NonNullable<
     NonNullable<NonNullable<OpenAPI<T>['paths']>[OpenAPIPath]>[OpenAPIMethod]
   >,
-): {
-  schema: T;
-  location: SchemaLocation;
-}[] {
-  return [
-    ...collectParametersSchemas(location, operation.parameters),
-    ...(operation.requestBody
-      ? collectRequestBodiesSchemas(location, {
-          body: operation.requestBody,
-        })
-      : []),
-    ...collectResponsesSchemas(location, operation.responses),
-  ];
+): Result<
+  {
+    schema: T;
+    location: SchemaLocation;
+  }[],
+  YError<'E_OPEN_API_BAD_PATH'>
+> {
+  const parametersSchemasResult = collectParametersSchemas(
+    location,
+    operation.parameters,
+  );
+
+  if (!parametersSchemasResult.ok) {
+    return parametersSchemasResult;
+  }
+
+  const requestBodiesSchemasResult = operation.requestBody
+    ? collectRequestBodiesSchemas(location, {
+        body: operation.requestBody,
+      })
+    : ok([]);
+
+  if (!requestBodiesSchemasResult.ok) {
+    return requestBodiesSchemasResult;
+  }
+
+  const responsesSchemasResult = collectResponsesSchemas(
+    location,
+    operation.responses,
+  );
+
+  if (!responsesSchemasResult.ok) {
+    return responsesSchemasResult;
+  }
+
+  return ok([
+    ...parametersSchemasResult.value,
+    ...requestBodiesSchemasResult.value,
+    ...responsesSchemasResult.value,
+  ]);
 }
 
 export function collectOperationCallbacksSchemas<T extends JSONSchema>(
@@ -896,7 +924,15 @@ export function collectOperationCallbacksSchemas<T extends JSONSchema>(
       NonNullable<NonNullable<OpenAPI<T>['paths']>[OpenAPIPath]>[OpenAPIMethod]
     >['callbacks']
   >,
-) {
+): Result<
+  {
+    schema: T;
+    location: SchemaLocation;
+  }[],
+  | YError<'E_OPEN_API_BAD_PATH'>
+  | YError<'E_OPEN_API_BAD_METHOD'>
+  | YError<'E_OPEN_API_NO_OPERATION_ID'>
+> {
   const schemas: {
     schema: T;
     location: SchemaLocation;
@@ -909,24 +945,26 @@ export function collectOperationCallbacksSchemas<T extends JSONSchema>(
       continue;
     }
     for (const callbackExpression in callback) {
-      schemas.push(
-        ...collectPathItemSchemas(
-          {
-            ...location,
-            callbacks: [
-              {
-                callbackName,
-                callbackExpression,
-              },
-            ],
-          } as SchemaOperationLocation,
-          callback[callbackExpression],
-        ),
+      const result = collectPathItemSchemas(
+        {
+          ...location,
+          callbacks: [
+            {
+              callbackName,
+              callbackExpression,
+            },
+          ],
+        } as SchemaOperationLocation,
+        callback[callbackExpression],
       );
+      if (!result.ok) {
+        return result;
+      }
+      schemas.push(...result.value);
     }
   }
 
-  return schemas;
+  return ok(schemas);
 }
 
 export function collectParametersSchemas<T extends JSONSchema>(
@@ -934,7 +972,13 @@ export function collectParametersSchemas<T extends JSONSchema>(
   parameters: NonNullable<
     NonNullable<OpenAPI<T>['components']>['parameters']
   >[string][] = [],
-) {
+): Result<
+  {
+    schema: T;
+    location: SchemaLocation;
+  }[],
+  never
+> {
   const schemas: {
     schema: T;
     location: SchemaLocation;
@@ -956,13 +1000,19 @@ export function collectParametersSchemas<T extends JSONSchema>(
     }
   }
 
-  return schemas;
+  return ok(schemas);
 }
 
 export function collectHeadersSchemas<T extends JSONSchema>(
   location: Omit<SchemaHeaderLocation, 'headerName'>,
   headers: NonNullable<NonNullable<OpenAPI<T>['components']>['headers']> = {},
-) {
+): Result<
+  {
+    schema: T;
+    location: SchemaLocation;
+  }[],
+  never
+> {
   const schemas: {
     schema: T;
     location: SchemaLocation;
@@ -986,7 +1036,7 @@ export function collectHeadersSchemas<T extends JSONSchema>(
     }
   }
 
-  return schemas;
+  return ok(schemas);
 }
 
 export function collectRequestBodiesSchemas<T extends JSONSchema>(
@@ -997,7 +1047,13 @@ export function collectRequestBodiesSchemas<T extends JSONSchema>(
   requestBodies: NonNullable<
     NonNullable<OpenAPI<T>['components']>['requestBodies']
   > = {},
-) {
+): Result<
+  {
+    schema: T;
+    location: SchemaLocation;
+  }[],
+  never
+> {
   const schemas: {
     schema: T;
     location: SchemaLocation;
@@ -1031,7 +1087,7 @@ export function collectRequestBodiesSchemas<T extends JSONSchema>(
       });
     }
   }
-  return schemas;
+  return ok(schemas);
 }
 
 export function collectResponsesSchemas<T extends JSONSchema>(
@@ -1039,7 +1095,13 @@ export function collectResponsesSchemas<T extends JSONSchema>(
   responses: NonNullable<
     NonNullable<OpenAPI<T>['components']>['responses']
   > = {},
-) {
+): Result<
+  {
+    schema: T;
+    location: SchemaLocation;
+  }[],
+  never
+> {
   const schemas: {
     schema: T;
     location: SchemaLocation;
@@ -1073,5 +1135,5 @@ export function collectResponsesSchemas<T extends JSONSchema>(
       });
     }
   }
-  return schemas;
+  return ok(schemas);
 }

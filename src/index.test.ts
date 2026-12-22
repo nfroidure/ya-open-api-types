@@ -1,14 +1,10 @@
-import { type JsonObject, type JsonValue } from 'type-fest';
 import { describe, test, expect, beforeAll } from '@jest/globals';
 import {
   type OpenAPI,
   type OpenAPIParameter,
   type OpenAPIExtension,
   type OpenAPIReference,
-  collectUsedReferences,
   cleanupOpenAPI,
-  resolveNamespace,
-  relativeReferenceToNamespace,
   ensureResolvedObject,
   pathItemToOperationMap,
   collectAPISchemas,
@@ -26,7 +22,9 @@ import {
   type JSONSchema,
   type ExpressiveJSONSchema,
 } from 'ya-json-schema-types';
-import { YError } from 'yerror';
+import { get } from 'ya-json-pointer';
+import { unwrap } from 'zresult';
+import { type JsonValue } from 'type-fest';
 
 const openAPI: OpenAPI = {
   openapi: '3.2',
@@ -79,14 +77,6 @@ const jsonSchema: JSONSchema = {
     },
   },
 };
-const expressiveJSONSchema: ExpressiveJSONSchema = {
-  $ref: '#/$defs/test',
-  $defs: {
-    test: {
-      type: 'string',
-    },
-  },
-};
 
 // TODO: Find a way to tests types
 describe('OpenAPI', () => {
@@ -110,116 +100,18 @@ describe('OpenAPI', () => {
   });
 });
 
-describe('relativeReferenceToNamespace', () => {
-  test('should work with supported refs', () => {
-    expect(
-      relativeReferenceToNamespace('#/components/parameters/TestParameter'),
-    ).toMatchInlineSnapshot(`
-     [
-       "components",
-       "parameters",
-       "TestParameter",
-     ]
-    `);
-    expect(relativeReferenceToNamespace('#/components/schemas/TestSchema'))
-      .toMatchInlineSnapshot(`
-     [
-       "components",
-       "schemas",
-       "TestSchema",
-     ]
-    `);
-  });
-
-  test('should fail with unsupported refs', () => {
-    try {
-      relativeReferenceToNamespace(
-        'http://example.com/#/components/parameters/TestParameter',
-      );
-      throw new YError('E_UNEXPECTED_SUCCESS');
-    } catch (err) {
-      expect(err).toMatchInlineSnapshot(
-        `[YError: E_UNSUPPORTED_REF (["http://example.com/#/components/parameters/TestParameter"]): E_UNSUPPORTED_REF]`,
-      );
-    }
-  });
-});
-
-describe('resolveNamespace', () => {
-  test('should work with existing namespaces on openAPI', async () => {
-    const resolved = await resolveNamespace(openAPI, [
-      'components',
-      'parameters',
-      'TestParameter',
-    ]);
-
-    expect(resolved).toMatchInlineSnapshot(`
-     {
-       "in": "query",
-       "name": "test",
-       "schema": {
-         "$ref": "#/components/schemas/TestSchema",
-       },
-     }
-    `);
-  });
-
-  test('should work with existing namespaces on jsonSchema', async () => {
-    const resolved = await resolveNamespace(jsonSchema, ['$defs', 'test']);
-
-    expect(resolved).toMatchInlineSnapshot(`true`);
-  });
-  test('should work with existing namespaces on expressiveJSONSchema', async () => {
-    const resolved = await resolveNamespace(expressiveJSONSchema, [
-      '$defs',
-      'test',
-    ]);
-
-    expect(resolved).toMatchInlineSnapshot(`
-     {
-       "type": "string",
-     }
-    `);
-  });
-
-  test('should fail with not existing namespace', async () => {
-    try {
-      await resolveNamespace(expressiveJSONSchema, ['$defs', 'test2']);
-      throw new YError('E_UNEXPECTED_SUCCESS');
-    } catch (err) {
-      expect(err).toMatchInlineSnapshot(
-        `[YError: E_BAD_RESOLVE_PROP ([["$defs","test2"],"test2"]): E_BAD_RESOLVE_PROP]`,
-      );
-    }
-  });
-
-  test('should fail with bad destination', async () => {
-    try {
-      await resolveNamespace(expressiveJSONSchema, [
-        '$defs',
-        'fortest',
-        'const',
-      ]);
-      throw new YError('E_UNEXPECTED_SUCCESS');
-    } catch (err) {
-      expect(err).toMatchInlineSnapshot(
-        `[YError: E_BAD_RESOLVE_PROP ([["$defs","fortest","const"],"fortest"]): E_BAD_RESOLVE_PROP]`,
-      );
-    }
-  });
-});
-
 describe('ensureResolvedObject', () => {
   let resolvedParameter:
     | OpenAPIParameter<JSONSchema, OpenAPIExtension>
     | OpenAPIReference<OpenAPIParameter<JSONSchema, OpenAPIExtension>>;
 
   beforeAll(async () => {
-    resolvedParameter = (await resolveNamespace(openAPI, [
-      'components',
-      'parameters',
-      'TestParameter',
-    ])) as OpenAPIParameter<JSONSchema, OpenAPIExtension>;
+    resolvedParameter = unwrap(
+      get(
+        openAPI as unknown as JsonValue,
+        '/components/parameters/TestParameter',
+      ),
+    ) as OpenAPIParameter<JSONSchema, OpenAPIExtension>;
   });
 
   test('should work with existing namespaces on openAPI', async () => {
@@ -227,10 +119,13 @@ describe('ensureResolvedObject', () => {
 
     expect(fullyResoved).toMatchInlineSnapshot(`
      {
-       "in": "query",
-       "name": "test",
-       "schema": {
-         "$ref": "#/components/schemas/TestSchema",
+       "ok": true,
+       "value": {
+         "in": "query",
+         "name": "test",
+         "schema": {
+           "$ref": "#/components/schemas/TestSchema",
+         },
        },
      }
     `);
@@ -243,7 +138,10 @@ describe('ensureResolvedObject', () => {
 
     expect(fullyResoved).toMatchInlineSnapshot(`
      {
-       "type": "string",
+       "ok": true,
+       "value": {
+         "type": "string",
+       },
      }
     `);
   });
@@ -253,33 +151,38 @@ describe('ensureResolvedObject', () => {
       $ref: '#/$defs/testAlias',
     });
 
-    expect(fullyResoved).toMatchInlineSnapshot(`true`);
+    expect(fullyResoved).toMatchInlineSnapshot(`
+     {
+       "ok": true,
+       "value": true,
+     }
+    `);
   });
 
   test('should fail with not existing namespace', async () => {
-    try {
+    expect(
       await ensureResolvedObject(openAPI, {
         $ref: '#/components/schemas/NotTestSchema',
-      });
-      throw new YError('E_UNEXPECTED_SUCCESS');
-    } catch (err) {
-      expect(err).toMatchInlineSnapshot(
-        `[YError: E_BAD_RESOLVE_PROP ([["components","schemas","NotTestSchema"],"NotTestSchema"]): E_BAD_RESOLVE_PROP]`,
-      );
-    }
+      }),
+    ).toMatchInlineSnapshot(`
+     {
+       "error": [YError: E_JSON_POINTER_QUERY_FAILURE ([["components","schemas","NotTestSchema"],"NotTestSchema",{"openapi":"3.2","info":{"title":"Test","version":"0.0.0"},"paths":{"/test":{"description":"Test","get":{"parameters":[{"$ref":"#/components/parameters/TestParameterAlias"}]}}},"components":{"parameters":{"TestParameter":{"name":"test","in":"query","schema":{"$ref":"#/components/schemas/TestSchema"}},"TestParameterAlias":{"$ref":"#/components/parameters/TestParameter"}},"schemas":{"TestSchema":{"type":"string"}}}}]): E_JSON_POINTER_QUERY_FAILURE],
+       "ok": false,
+     }
+    `);
   });
 
   test('should fail with bad destination', async () => {
-    try {
+    expect(
       await ensureResolvedObject(openAPI, {
         $ref: '#/$defs/fortest/const',
-      });
-      throw new YError('E_UNEXPECTED_SUCCESS');
-    } catch (err) {
-      expect(err).toMatchInlineSnapshot(
-        `[YError: E_BAD_RESOLVE_PROP ([["$defs","fortest","const"],"$defs"]): E_BAD_RESOLVE_PROP]`,
-      );
-    }
+      }),
+    ).toMatchInlineSnapshot(`
+     {
+       "error": [YError: E_JSON_POINTER_QUERY_FAILURE ([["$defs","fortest","const"],"$defs",{"openapi":"3.2","info":{"title":"Test","version":"0.0.0"},"paths":{"/test":{"description":"Test","get":{"parameters":[{"$ref":"#/components/parameters/TestParameterAlias"}]}}},"components":{"parameters":{"TestParameter":{"name":"test","in":"query","schema":{"$ref":"#/components/schemas/TestSchema"}},"TestParameterAlias":{"$ref":"#/components/parameters/TestParameter"}},"schemas":{"TestSchema":{"type":"string"}}}}]): E_JSON_POINTER_QUERY_FAILURE],
+       "ok": false,
+     }
+    `);
   });
 });
 
@@ -422,33 +325,6 @@ const sampleAPI: OpenAPI = {
   },
   tags: [{ name: 'system' }],
 };
-
-describe('collectUsedReferences', () => {
-  test('should collect all refs in an OpenAPI document', async () => {
-    expect(
-      await collectUsedReferences(
-        sampleAPI as unknown as JsonObject,
-        sampleAPI.paths as unknown as JsonValue,
-      ),
-    ).toMatchInlineSnapshot(`
-     [
-       "#/components/parameters/duration",
-       "#/components/schemas/Recursive",
-     ]
-    `);
-    expect(
-      await collectUsedReferences(
-        sampleAPI as unknown as JsonObject,
-        sampleAPI.webhooks as unknown as JsonValue,
-      ),
-    ).toMatchInlineSnapshot(`
-     [
-       "#/components/schemas/Echo",
-       "#/components/schemas/AString",
-     ]
-    `);
-  });
-});
 
 describe('cleanupOpenAPI', () => {
   test('should remove unused refs in an OpenAPI document', async () => {
@@ -595,13 +471,15 @@ describe('cleanupOpenAPI', () => {
 
 describe('collectParametersSchemas', () => {
   test('should collect parameter schemas', () => {
-    const result = collectParametersSchemas({ components: 'parameters' }, [
-      {
-        name: 'id',
-        in: 'query',
-        schema: { type: 'string' },
-      },
-    ]);
+    const result = unwrap(
+      collectParametersSchemas({ components: 'parameters' }, [
+        {
+          name: 'id',
+          in: 'query',
+          schema: { type: 'string' },
+        },
+      ]),
+    );
 
     expect(result).toMatchInlineSnapshot(`
      [
@@ -621,19 +499,21 @@ describe('collectParametersSchemas', () => {
   test('should skip parameters with $ref', () => {
     const parameters = [{ $ref: '#/components/parameters/Id' }];
     const prefixes = { components: 'parameters' };
-    const result = collectParametersSchemas(prefixes, parameters);
+    const result = unwrap(collectParametersSchemas(prefixes, parameters));
 
     expect(result).toMatchInlineSnapshot(`[]`);
   });
 
   test('should skip parameters with boolean schema', () => {
-    const result = collectParametersSchemas({ components: 'parameters' }, [
-      {
-        name: 'test',
-        in: 'query',
-        schema: true,
-      },
-    ]);
+    const result = unwrap(
+      collectParametersSchemas({ components: 'parameters' }, [
+        {
+          name: 'test',
+          in: 'query',
+          schema: true,
+        },
+      ]),
+    );
 
     expect(result).toMatchInlineSnapshot(`
      [
@@ -649,9 +529,8 @@ describe('collectParametersSchemas', () => {
   });
 
   test('should handle undefined parameters', () => {
-    const result = collectParametersSchemas(
-      { components: 'parameters' },
-      undefined,
+    const result = unwrap(
+      collectParametersSchemas({ components: 'parameters' }, undefined),
     );
 
     expect(result).toMatchInlineSnapshot(`[]`);
@@ -665,7 +544,9 @@ describe('collectHeadersSchemas', () => {
         schema: { type: 'string' },
       },
     };
-    const result = collectHeadersSchemas({ components: 'headers' }, headers);
+    const result = unwrap(
+      collectHeadersSchemas({ components: 'headers' }, headers),
+    );
 
     expect(result).toMatchInlineSnapshot(`
      [
@@ -686,7 +567,9 @@ describe('collectHeadersSchemas', () => {
     const headers = {
       'X-Token': { $ref: '#/components/headers/Token' },
     };
-    const result = collectHeadersSchemas({ components: 'headers' }, headers);
+    const result = unwrap(
+      collectHeadersSchemas({ components: 'headers' }, headers),
+    );
 
     expect(result).toMatchInlineSnapshot(`[]`);
   });
@@ -704,9 +587,11 @@ describe('collectRequestBodiesSchemas', () => {
       },
     };
 
-    const result = collectRequestBodiesSchemas(
-      { components: 'requestBodies' },
-      requestBodies,
+    const result = unwrap(
+      collectRequestBodiesSchemas(
+        { components: 'requestBodies' },
+        requestBodies,
+      ),
     );
 
     expect(result).toMatchInlineSnapshot(`
@@ -726,28 +611,30 @@ describe('collectRequestBodiesSchemas', () => {
   });
 
   test('should skip request bodies with $ref', () => {
-    const result = collectRequestBodiesSchemas<JSONSchema>(
-      { components: 'requestBodies' },
-      {
-        User: { $ref: '#/components/requestBodies/UserBody' },
-        UserBody: {
-          content: {
-            'application/json': {
-              schema: { $ref: '#/components/schemas/User' },
+    const result = unwrap(
+      collectRequestBodiesSchemas<JSONSchema>(
+        { components: 'requestBodies' },
+        {
+          User: { $ref: '#/components/requestBodies/UserBody' },
+          UserBody: {
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/User' },
+              },
             },
           },
-        },
-        OtherBody: {
-          content: {
-            'application/json': {
-              schema: false,
+          OtherBody: {
+            content: {
+              'application/json': {
+                schema: false,
+              },
             },
           },
+          EmptyBody: {
+            content: {},
+          },
         },
-        EmptyBody: {
-          content: {},
-        },
-      },
+      ),
     );
 
     expect(result).toMatchInlineSnapshot(`
@@ -788,7 +675,7 @@ describe('collectResponsesSchemas', () => {
       },
     };
     const prefixes = { components: 'responses' };
-    const result = collectResponsesSchemas(prefixes, responses);
+    const result = unwrap(collectResponsesSchemas(prefixes, responses));
 
     expect(result).toMatchInlineSnapshot(`
      [
@@ -811,7 +698,7 @@ describe('collectResponsesSchemas', () => {
       NotFound: { $ref: '#/components/responses/Error' },
     };
     const prefixes = { components: 'responses' };
-    const result = collectResponsesSchemas(prefixes, responses);
+    const result = unwrap(collectResponsesSchemas(prefixes, responses));
 
     expect(result).toMatchInlineSnapshot(`[]`);
   });
@@ -819,23 +706,25 @@ describe('collectResponsesSchemas', () => {
 
 describe('collectPathItemSchemas', () => {
   test('should collect operation schemas for a valid path item', () => {
-    const result = collectPathItemSchemas(
-      { path: '/users' },
-      {
-        get: {
-          operationId: 'listUsers',
-          responses: {
-            Success: {
-              description: 'Successful response',
-              content: {
-                'application/json': {
-                  schema: { type: 'array', items: { type: 'string' } },
+    const result = unwrap(
+      collectPathItemSchemas(
+        { path: '/users' },
+        {
+          get: {
+            operationId: 'listUsers',
+            responses: {
+              Success: {
+                description: 'Successful response',
+                content: {
+                  'application/json': {
+                    schema: { type: 'array', items: { type: 'string' } },
+                  },
                 },
               },
             },
           },
         },
-      },
+      ),
     );
 
     expect(result).toMatchInlineSnapshot(`
@@ -860,71 +749,77 @@ describe('collectPathItemSchemas', () => {
 
   test('should throw when path is invalid', () => {
     expect(() =>
-      collectPathsSchemas({
-        ['users' as unknown as `/${string}`]: {
-          get: { operationId: 'listUsers' },
-        },
-      }),
-    ).toThrow('E_BAD_PATH');
+      unwrap(
+        collectPathsSchemas({
+          ['users' as unknown as `/${string}`]: {
+            get: { operationId: 'listUsers' },
+          },
+        }),
+      ),
+    ).toThrow('E_OPEN_API_BAD_PATH');
   });
 
   test('should throw when operationId is missing', () => {
     expect(() =>
-      collectPathItemSchemas(
-        { path: '/users' },
-        {
-          post: {
-            responses: {
-              Success: {
-                description: 'Successful response',
-                content: {
-                  'application/json': {
-                    schema: { type: 'object' },
+      unwrap(
+        collectPathItemSchemas(
+          { path: '/users' },
+          {
+            post: {
+              responses: {
+                Success: {
+                  description: 'Successful response',
+                  content: {
+                    'application/json': {
+                      schema: { type: 'object' },
+                    },
                   },
+                },
+              },
+            },
+          },
+        ),
+      ),
+    ).toThrow('E_OPEN_API_NO_OPERATION_ID');
+  });
+});
+
+describe('collectOperationSchemas', () => {
+  test('should collect operation request body, parameters and response schemas', () => {
+    const result = unwrap(
+      collectOperationSchemas(
+        { path: '/users', method: 'post' },
+        {
+          operationId: 'createUser',
+          parameters: [
+            {
+              name: 'userId',
+              in: 'query',
+              schema: { type: 'string' },
+            },
+          ],
+          requestBody: {
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: { name: { type: 'string' } },
+                },
+              },
+            },
+          },
+          responses: {
+            Created: {
+              description: 'Created',
+              content: {
+                'application/json': {
+                  schema: { type: 'object' },
                 },
               },
             },
           },
         },
       ),
-    ).toThrow('E_NO_OPERATION_ID');
-  });
-});
-
-describe('collectOperationSchemas', () => {
-  test('should collect operation request body, parameters and response schemas', () => {
-    const result = collectOperationSchemas(
-      { path: '/users', method: 'post' },
-      {
-        operationId: 'createUser',
-        parameters: [
-          {
-            name: 'userId',
-            in: 'query',
-            schema: { type: 'string' },
-          },
-        ],
-        requestBody: {
-          content: {
-            'application/json': {
-              schema: {
-                type: 'object',
-                properties: { name: { type: 'string' } },
-              },
-            },
-          },
-        },
-        responses: {
-          Created: {
-            description: 'Created',
-            content: {
-              'application/json': {
-                schema: { type: 'object' },
-              },
-            },
-          },
-        },
-      },
     );
 
     expect(result).toMatchInlineSnapshot(`
@@ -973,28 +868,30 @@ describe('collectOperationSchemas', () => {
 
 describe('collectOperationCallbacksSchemas', () => {
   test('should collect callback schemas and ignore $ref callbacks', () => {
-    const result = collectOperationCallbacksSchemas(
-      { path: '/users', method: 'get' },
-      {
-        ProgressCallback: {
-          '{$request.body#/url}': {
-            post: {
-              operationId: 'progress',
-              responses: {
-                Success: {
-                  description: 'Ok',
-                  content: {
-                    'application/json': {
-                      schema: { type: 'string' },
+    const result = unwrap(
+      collectOperationCallbacksSchemas(
+        { path: '/users', method: 'get' },
+        {
+          ProgressCallback: {
+            '{$request.body#/url}': {
+              post: {
+                operationId: 'progress',
+                responses: {
+                  Success: {
+                    description: 'Ok',
+                    content: {
+                      'application/json': {
+                        schema: { type: 'string' },
+                      },
                     },
                   },
                 },
               },
             },
           },
+          RefCallback: { $ref: '#/components/callbacks/RefCallback' },
         },
-        RefCallback: { $ref: '#/components/callbacks/RefCallback' },
-      },
+      ),
     );
 
     expect(result).toMatchInlineSnapshot(`
@@ -1023,7 +920,7 @@ describe('collectOperationCallbacksSchemas', () => {
 
 describe('collectWebHooksSchemas', () => {
   test('should collect webhook parameters and operation schemas', () => {
-    const result = collectWebHooksSchemas({
+    const result = unwrap(collectWebHooksSchemas({
       userCreated: {
         parameters: [
           {
@@ -1046,7 +943,7 @@ describe('collectWebHooksSchemas', () => {
           },
         },
       },
-    });
+    }));
 
     expect(result).toMatchInlineSnapshot(`
      [
@@ -1077,7 +974,7 @@ describe('collectWebHooksSchemas', () => {
 
 describe('collectAPISchemas', () => {
   test('should collect all leaf schemas from API definition', () => {
-    const result = collectAPISchemas({
+    const result = unwrap(collectAPISchemas({
       openapi: '3.1',
       info: {
         title: 'test',
@@ -1089,7 +986,7 @@ describe('collectAPISchemas', () => {
         },
       },
       paths: {},
-    });
+    }));
 
     expect(result).toMatchInlineSnapshot(`
      [
@@ -1107,19 +1004,19 @@ describe('collectAPISchemas', () => {
   });
 
   test('should handle empty API definition', () => {
-    const result = collectAPISchemas({
+    const result = unwrap(collectAPISchemas({
       openapi: '3.1',
       info: {
         title: 'test',
         version: '1',
       },
-    });
+    }));
 
     expect(result).toMatchInlineSnapshot(`[]`);
   });
 
   test('should work with complex API definition', () => {
-    const result = collectAPISchemas(sampleAPI);
+    const result = unwrap(collectAPISchemas(sampleAPI));
 
     expect(result).toMatchInlineSnapshot(`
      [

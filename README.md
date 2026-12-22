@@ -16,7 +16,7 @@ OpenAPI 3.2 types for TypeScript with a focus on making it customizable and to
 reuse some types definitions parts (all sub types defined are exported).
 
 The JSON schema definition is parametrized so that you can use your own
-definitions and extensions :
+definitions and extensions:
 
 ```ts
 import { type JsonValue } from 'type-fest';
