@@ -14,8 +14,12 @@ import {
 } from './lib.js';
 import { cleanup, fragmentIsPointer, parseReference } from 'ya-json-schema-lib';
 import { fail, ok, type Result, unwrap } from 'zresult';
-import { equal } from 'fast-uri';
 import { get } from 'ya-json-pointer';
+import fastURI from 'fast-uri';
+
+// Required since Fast URI is still CommonJS...
+// See https://github.com/fastify/fast-uri/issues/246
+const { equal } = fastURI;
 
 export {
   PATH_SEPARATOR,
