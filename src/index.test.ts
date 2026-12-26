@@ -330,137 +330,140 @@ describe('cleanupOpenAPI', () => {
   test('should remove unused refs in an OpenAPI document', async () => {
     expect(await cleanupOpenAPI(sampleAPI)).toMatchInlineSnapshot(`
      {
-       "components": {
-         "parameters": {
-           "duration": {
-             "description": "Duration in milliseconds",
-             "in": "query",
-             "name": "duration",
-             "required": true,
-             "schema": {
-               "type": "number",
+       "ok": true,
+       "value": {
+         "components": {
+           "parameters": {
+             "duration": {
+               "description": "Duration in milliseconds",
+               "in": "query",
+               "name": "duration",
+               "required": true,
+               "schema": {
+                 "type": "number",
+               },
+             },
+           },
+           "schemas": {
+             "AString": {
+               "type": "string",
+             },
+             "Echo": {
+               "additionalProperties": false,
+               "properties": {
+                 "echo": {
+                   "$ref": "#/components/schemas/AString",
+                 },
+               },
+               "required": [
+                 "echo",
+               ],
+               "type": "object",
+             },
+             "Recursive": {
+               "additionalProperties": false,
+               "properties": {
+                 "child": {
+                   "$ref": "#/components/schemas/Recursive",
+                 },
+               },
+               "required": [],
+               "type": "object",
+             },
+           },
+           "securitySchemes": {
+             "bearerAuth": {
+               "description": "Bearer authentication with a user API token",
+               "scheme": "bearer",
+               "type": "http",
+             },
+             "fakeAuth": {
+               "description": "A fake authentication for development purpose.",
+               "in": "header",
+               "name": "Authorization",
+               "type": "apiKey",
              },
            },
          },
-         "schemas": {
-           "AString": {
-             "type": "string",
-           },
-           "Echo": {
-             "additionalProperties": false,
-             "properties": {
-               "echo": {
-                 "$ref": "#/components/schemas/AString",
-               },
-             },
-             "required": [
-               "echo",
-             ],
-             "type": "object",
-           },
-           "Recursive": {
-             "additionalProperties": false,
-             "properties": {
-               "child": {
-                 "$ref": "#/components/schemas/Recursive",
-               },
-             },
-             "required": [],
-             "type": "object",
-           },
+         "info": {
+           "description": "A basic Whook server",
+           "title": "@whook/example",
+           "version": "8.2.0",
          },
-         "securitySchemes": {
-           "bearerAuth": {
-             "description": "Bearer authentication with a user API token",
-             "scheme": "bearer",
-             "type": "http",
-           },
-           "fakeAuth": {
-             "description": "A fake authentication for development purpose.",
-             "in": "header",
-             "name": "Authorization",
-             "type": "apiKey",
-           },
-         },
-       },
-       "info": {
-         "description": "A basic Whook server",
-         "title": "@whook/example",
-         "version": "8.2.0",
-       },
-       "openapi": "3.1.0",
-       "paths": {
-         "/delay": {
-           "get": {
-             "operationId": "getDelay",
-             "parameters": [
-               {
-                 "$ref": "#/components/parameters/duration",
-               },
-             ],
-             "responses": {
-               "204": {
-                 "content": {
-                   "application/json": {
-                     "schema": {
-                       "$ref": "#/components/schemas/Recursive",
+         "openapi": "3.1.0",
+         "paths": {
+           "/delay": {
+             "get": {
+               "operationId": "getDelay",
+               "parameters": [
+                 {
+                   "$ref": "#/components/parameters/duration",
+                 },
+               ],
+               "responses": {
+                 "204": {
+                   "content": {
+                     "application/json": {
+                       "schema": {
+                         "$ref": "#/components/schemas/Recursive",
+                       },
                      },
                    },
+                   "description": "Delay expired",
                  },
-                 "description": "Delay expired",
                },
+               "summary": "Answer after a given delay.",
+               "tags": [
+                 "example",
+               ],
              },
-             "summary": "Answer after a given delay.",
-             "tags": [
-               "example",
-             ],
            },
          },
-       },
-       "servers": [
-         {
-           "url": "http://localhost:8001/v8",
-         },
-       ],
-       "tags": [
-         {
-           "name": "system",
-         },
-       ],
-       "webhooks": {
-         "echo": {
-           "put": {
-             "operationId": "putEcho",
-             "requestBody": {
-               "content": {
-                 "application/json": {
-                   "example": {
-                     "echo": "Repeat this!",
-                   },
-                   "schema": {
-                     "$ref": "#/components/schemas/Echo",
-                   },
-                 },
-               },
-               "description": "The input sentence",
-               "required": true,
-             },
-             "responses": {
-               "200": {
+         "servers": [
+           {
+             "url": "http://localhost:8001/v8",
+           },
+         ],
+         "tags": [
+           {
+             "name": "system",
+           },
+         ],
+         "webhooks": {
+           "echo": {
+             "put": {
+               "operationId": "putEcho",
+               "requestBody": {
                  "content": {
                    "application/json": {
+                     "example": {
+                       "echo": "Repeat this!",
+                     },
                      "schema": {
                        "$ref": "#/components/schemas/Echo",
                      },
                    },
                  },
-                 "description": "The actual echo",
+                 "description": "The input sentence",
+                 "required": true,
                },
+               "responses": {
+                 "200": {
+                   "content": {
+                     "application/json": {
+                       "schema": {
+                         "$ref": "#/components/schemas/Echo",
+                       },
+                     },
+                   },
+                   "description": "The actual echo",
+                 },
+               },
+               "summary": "Echoes what it takes.",
+               "tags": [
+                 "example",
+               ],
              },
-             "summary": "Echoes what it takes.",
-             "tags": [
-               "example",
-             ],
            },
          },
        },
@@ -920,30 +923,32 @@ describe('collectOperationCallbacksSchemas', () => {
 
 describe('collectWebHooksSchemas', () => {
   test('should collect webhook parameters and operation schemas', () => {
-    const result = unwrap(collectWebHooksSchemas({
-      userCreated: {
-        parameters: [
-          {
-            name: 'token',
-            in: 'header',
-            schema: { type: 'string' },
-          },
-        ],
-        post: {
-          operationId: 'userCreated',
-          responses: {
-            Received: {
-              description: 'Received',
-              content: {
-                'application/json': {
-                  schema: { type: 'object' },
+    const result = unwrap(
+      collectWebHooksSchemas({
+        userCreated: {
+          parameters: [
+            {
+              name: 'token',
+              in: 'header',
+              schema: { type: 'string' },
+            },
+          ],
+          post: {
+            operationId: 'userCreated',
+            responses: {
+              Received: {
+                description: 'Received',
+                content: {
+                  'application/json': {
+                    schema: { type: 'object' },
+                  },
                 },
               },
             },
           },
         },
-      },
-    }));
+      }),
+    );
 
     expect(result).toMatchInlineSnapshot(`
      [
@@ -974,19 +979,21 @@ describe('collectWebHooksSchemas', () => {
 
 describe('collectAPISchemas', () => {
   test('should collect all leaf schemas from API definition', () => {
-    const result = unwrap(collectAPISchemas({
-      openapi: '3.1',
-      info: {
-        title: 'test',
-        version: '1',
-      },
-      components: {
-        schemas: {
-          User: { type: 'object' },
+    const result = unwrap(
+      collectAPISchemas({
+        openapi: '3.1',
+        info: {
+          title: 'test',
+          version: '1',
         },
-      },
-      paths: {},
-    }));
+        components: {
+          schemas: {
+            User: { type: 'object' },
+          },
+        },
+        paths: {},
+      }),
+    );
 
     expect(result).toMatchInlineSnapshot(`
      [
@@ -1004,13 +1011,15 @@ describe('collectAPISchemas', () => {
   });
 
   test('should handle empty API definition', () => {
-    const result = unwrap(collectAPISchemas({
-      openapi: '3.1',
-      info: {
-        title: 'test',
-        version: '1',
-      },
-    }));
+    const result = unwrap(
+      collectAPISchemas({
+        openapi: '3.1',
+        info: {
+          title: 'test',
+          version: '1',
+        },
+      }),
+    );
 
     expect(result).toMatchInlineSnapshot(`[]`);
   });

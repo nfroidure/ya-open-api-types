@@ -30,9 +30,9 @@
   "description": "TypeScript types for OpenAPI 3.2",
   "type": "module",
   "exports": {
-    "./lib.js": {
-      "import": "./dist/lib.js",
-      "types": "./dist/lib.d.ts"
+    "./libs/*.js": {
+      "import": "./dist/libs/*.js",
+      "types": "./dist/libs/*.d.ts"
     },
     ".": {
       "import": "./dist/index.js",
@@ -94,7 +94,7 @@
     "fast-uri": "^4.2.4",
     "type-fest": "^6.0.3",
     "ya-json-pointer": "^1.0.4",
-    "ya-json-schema-lib": "^1.0.4",
+    "ya-json-schema-lib": "^1.1.0",
     "ya-json-schema-types": "^2.0.4",
     "yerror": "^11.1.0",
     "zresult": "^1.2.0"
@@ -140,7 +140,6 @@
     },
     "testEnvironment": "node",
     "moduleNameMapper": {
-      "(.+)\\.js": "$1",
       "^(\\.{1,2}/.*)\\.js$": "$1"
     },
     "extensionsToTreatAsEsm": [

@@ -1,5 +1,5 @@
 import { describe, test, expect } from '@jest/globals';
-import { isValidOpenAPIMethod, isValidOpenAPIPath } from './lib.js';
+import { isValidOpenAPIMethod, isValidOpenAPIPath } from './utils.js';
 
 describe('isValidOpenAPIPath', () => {
   test('should work with good paths', () => {
