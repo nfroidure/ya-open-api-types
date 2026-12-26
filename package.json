@@ -26,7 +26,7 @@
     }
   },
   "name": "ya-open-api-types",
-  "version": "3.0.1",
+  "version": "4.0.0",
   "description": "TypeScript types for OpenAPI 3.2",
   "type": "module",
   "exports": {
