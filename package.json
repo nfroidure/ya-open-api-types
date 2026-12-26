@@ -16,13 +16,29 @@
       ],
       "bundleFiles": [
         "dist",
-        "src"
+        "!dist/**/*.test.js",
+        "!dist/**/*.test.js.map",
+        "!dist/**/*.test.d.ts",
+        "src",
+        "!src/**/*.test.ts",
+        "!src/**/__snapshots__"
       ]
     }
   },
   "name": "ya-open-api-types",
   "version": "3.0.1",
   "description": "TypeScript types for OpenAPI 3.2",
+  "type": "module",
+  "exports": {
+    "./lib.js": {
+      "import": "./dist/lib.js",
+      "types": "./dist/lib.d.ts"
+    },
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    }
+  },
   "scripts": {
     "build": "rimraf 'dist' && tsc --outDir dist",
     "changelog": "conventional-changelog -p conventionalcommits -i CHANGELOG.md -s && git add CHANGELOG.md",
@@ -67,8 +83,8 @@
     "eslint-plugin-jest": "^29.18.3",
     "eslint-plugin-prettier": "^5.5.7",
     "jest": "^30.5.2",
-    "metapak": "^7.1.1",
-    "metapak-nfroidure": "^22.3.2",
+    "metapak": "^8.0.0",
+    "metapak-nfroidure": "^23.0.2",
     "prettier": "^3.10.3",
     "rimraf": "^6.1.6",
     "typescript": "^6.0.3",
@@ -77,9 +93,9 @@
   "dependencies": {
     "fast-uri": "^4.2.4",
     "type-fest": "^6.0.3",
-    "ya-json-pointer": "^1.0.3",
-    "ya-json-schema-lib": "^1.0.1",
-    "ya-json-schema-types": "^2.0.3",
+    "ya-json-pointer": "^1.0.4",
+    "ya-json-schema-lib": "^1.0.4",
+    "ya-json-schema-types": "^2.0.4",
     "yerror": "^11.1.0",
     "zresult": "^1.2.0"
   },
@@ -89,13 +105,16 @@
   },
   "files": [
     "dist",
+    "!dist/**/*.test.js",
+    "!dist/**/*.test.js.map",
+    "!dist/**/*.test.d.ts",
     "src",
+    "!src/**/*.test.ts",
+    "!src/**/__snapshots__",
     "LICENSE",
     "README.md",
     "CHANGELOG.md"
   ],
-  "type": "module",
-  "types": "./dist/index.d.ts",
   "prettier": {
     "semi": true,
     "printWidth": 80,
@@ -121,7 +140,8 @@
     },
     "testEnvironment": "node",
     "moduleNameMapper": {
-      "(.+)\\.js": "$1"
+      "(.+)\\.js": "$1",
+      "^(\\.{1,2}/.*)\\.js$": "$1"
     },
     "extensionsToTreatAsEsm": [
       ".ts"
@@ -130,6 +150,5 @@
   "funding": {
     "type": "individual",
     "url": "https://github.com/sponsors/nfroidure"
-  },
-  "exports": "./dist/index.js"
+  }
 }
